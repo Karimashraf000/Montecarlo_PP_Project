@@ -1,0 +1,6 @@
+date: 2026-12-11T07:15:33.965315800
+cpu: AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD
+cores (availableProcessors): 12
+ram: 31897 MB
+os: Windows 11 10.0 (amd64)
+java: 25.0.5.1 (OpenJDK 64-Bit Server VM)
