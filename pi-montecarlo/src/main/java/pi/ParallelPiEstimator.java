@@ -1,4 +1,3 @@
-
 package pi;
 
 import java.util.ArrayList;
@@ -24,6 +23,7 @@ public final class ParallelPiEstimator implements PiEstimator {
     private static final double UPPER_BOUND = 1.0;
     private static final double RADIUS_SQUARED = 1.0;
     private static final long SHUTDOWN_TIMEOUT_SECONDS = 30;
+    private static final int INTERRUPT_CHECK_CHUNK = 65_536;
 
     /**
      * Estimates Pi using multiple parallel tasks.
@@ -35,14 +35,12 @@ public final class ParallelPiEstimator implements PiEstimator {
      */
     @Override
     public double estimatePi(SimulationConfig config) {
-
         Objects.requireNonNull(config, "config");
 
         long totalPoints = config.getTotalPoints();
         long[] sizes = splitPoints(totalPoints, config.getNumTasks());
 
         List<Callable<Long>> tasks = new ArrayList<>(sizes.length);
-
         for (int i = 0; i < sizes.length; i++) {
             tasks.add(new HitCountTask(sizes[i], i, config.getSeed()));
         }
@@ -62,43 +60,29 @@ public final class ParallelPiEstimator implements PiEstimator {
      * @return total number of successful hits
      * @throws IllegalStateException if a task fails or execution is interrupted
      */
-    static long sumHits( ExecutorService pool , List<Callable<Long>> tasks) {
-
+    static long sumHits(ExecutorService pool, List<Callable<Long>> tasks) {
         List<Future<Long>> futures = new ArrayList<>(tasks.size());
         try {
-            // Submit all tasks to the thread pool
             for (Callable<Long> task : tasks) {
                 futures.add(pool.submit(task));
             }
-            // Collect and aggregate task results
-            long totalHits = 0;
 
+            long totalHits = 0;
             for (Future<Long> future : futures) {
                 totalHits += future.get();
             }
 
             return totalHits;
-
         } catch (ExecutionException e) {
-            // Cancel all submitted tasks after a failure
             cancelAll(futures);
-
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             throw new IllegalStateException(
-                    "A Monte Carlo task failed: " + cause + " - " , cause);
+                    "A Monte Carlo task failed: " + cause + " - ", cause);
         } catch (InterruptedException e) {
-            // Cancel all submitted tasks
             cancelAll(futures);
-            // Restore the interrupted status
             Thread.currentThread().interrupt();
-            throw new IllegalStateException(
-                    "The estimation was interrupted",
-                    e
-            );
-
+            throw new IllegalStateException("The estimation was interrupted", e);
         } finally {
-
-            // Always shut down the thread pool
             shutdownPool(pool);
         }
     }
@@ -109,7 +93,6 @@ public final class ParallelPiEstimator implements PiEstimator {
      * @param futures list of futures to cancel
      */
     private static void cancelAll(List<Future<Long>> futures) {
-
         for (Future<Long> future : futures) {
             future.cancel(true);
         }
@@ -122,20 +105,16 @@ public final class ParallelPiEstimator implements PiEstimator {
      * @param pool executor service to shut down
      */
     private static void shutdownPool(ExecutorService pool) {
-
         pool.shutdown();
-
         try {
             if (!pool.awaitTermination(SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 pool.shutdownNow();
             }
-            
         } catch (InterruptedException e) {
             pool.shutdownNow();
             Thread.currentThread().interrupt();
         }
     }
-
 
     /**
      * Splits the total number of points evenly among the requested tasks.
@@ -148,24 +127,16 @@ public final class ParallelPiEstimator implements PiEstimator {
      * @throws IllegalArgumentException if n is not positive or m is less than one
      */
     static long[] splitPoints(long n, int m) {
-
         if (n <= 0) {
-            throw new IllegalArgumentException(
-                    "n must be > 0 but was " + n
-            );
+            throw new IllegalArgumentException("n must be > 0 but was " + n);
         }
-
         if (m < 1) {
-            throw new IllegalArgumentException(
-                    "m must be >= 1 but was " + m
-            );
+            throw new IllegalArgumentException("m must be >= 1 but was " + m);
         }
 
         long base = n / m;
         long rem = n % m;
-
         int tasks = (int) Math.min((long) m, n);
-
         long[] sizes = new long[tasks];
 
         for (int i = 0; i < tasks; i++) {
@@ -206,30 +177,26 @@ public final class ParallelPiEstimator implements PiEstimator {
          */
         @Override
         public Long call() {
-
             RandomGenerator random = seed == null
                     ? ThreadLocalRandom.current()
                     : new Random(seed + taskIndex);
 
             long hits = 0;
-
-            for (long i = 0; i < points; i++) {
-
-                // Check whether this task has been interrupted
+            long remaining = points;
+            while (remaining > 0) {
                 if (Thread.currentThread().isInterrupted()) {
-                    throw new IllegalStateException(
-                            "Task " + taskIndex + " was cancelled"
-                    );
+                    throw new IllegalStateException("Task " + taskIndex + " was cancelled");
                 }
 
-                // Generate random coordinates
-                double x = random.nextDouble(LOWER_BOUND, UPPER_BOUND);
-                double y = random.nextDouble(LOWER_BOUND, UPPER_BOUND);
-
-                // Check whether the point is inside the unit circle
-                if (x * x + y * y <= RADIUS_SQUARED) {
-                    hits++;
+                int chunk = (int) Math.min(remaining, INTERRUPT_CHECK_CHUNK);
+                for (int i = 0; i < chunk; i++) {
+                    double x = random.nextDouble(LOWER_BOUND, UPPER_BOUND);
+                    double y = random.nextDouble(LOWER_BOUND, UPPER_BOUND);
+                    if (x * x + y * y <= RADIUS_SQUARED) {
+                        hits++;
+                    }
                 }
+                remaining -= chunk;
             }
 
             return hits;
